@@ -33,7 +33,8 @@ saved per character. The Riding set is optional.
 - The game blocks gear swaps in combat. When you are knocked off your mount
   into a fight, the riding gear stays on until the fight ends.
 - A spec without a set leaves your gear alone.
-- When you delete a linked set, the addon removes the link.
+- When you delete a linked set, the addon removes the link. When no set is left
+  to go back to after a ride, the riding gear stays on and the addon says so.
 
 Do not use this addon together with another addon that swaps gear on a spec
 change or on mounting, such as the EllesmereUI Loadout Manager.
