@@ -59,11 +59,32 @@ end
 -- Swapping
 ---------------------------------------------------------------------------
 
--- Every piece of the set that you still have is on, and how many that are.
+-- How many of each item of the set you do not carry, and how many in total. The
+-- game's own numLost leaves out items in the bank.
+local function Missing(setID)
+    local needed, missing, total = {}, {}, 0
+    for _, itemID in pairs(C_EquipmentSet.GetItemIDs(setID)) do
+        -- 0 and 1 stand for an empty and an ignored slot.
+        if itemID > 1 then needed[itemID] = (needed[itemID] or 0) + 1 end
+    end
+    for itemID, count in pairs(needed) do
+        missing[itemID] = math.max(0, count - C_Item.GetItemCount(itemID))
+        total = total + missing[itemID]
+    end
+    return missing, total
+end
+
+local function NumMissing(setID)
+    local _, _, _, _, _, _, _, numLost = C_EquipmentSet.GetEquipmentSetInfo(setID)
+    local _, total = Missing(setID)
+    return math.max(numLost, total)
+end
+
+-- Every piece of the set that you carry is on, and how many that are.
 local function IsOn(setID)
-    local name, _, _, isEquipped, numItems, numEquipped, _, numLost = C_EquipmentSet.GetEquipmentSetInfo(setID)
+    local name, _, _, isEquipped, numItems, numEquipped = C_EquipmentSet.GetEquipmentSetInfo(setID)
     if not name then return false, 0 end
-    return isEquipped or numEquipped + numLost >= numItems, numEquipped
+    return isEquipped or numEquipped + NumMissing(setID) >= numItems, numEquipped
 end
 
 local function SlotsOf(setID)
@@ -81,17 +102,8 @@ local function Gap(setID, slots)
     for slot, ignored in pairs(C_EquipmentSet.GetIgnoredSlots(setID)) do
         if ignored and slots[slot] then return "ignores a slot" end
     end
-    local itemIDs = C_EquipmentSet.GetItemIDs(setID)
-    local needed, missing, found = {}, {}, 0
-    for _, itemID in pairs(itemIDs) do
-        -- 0 and 1 stand for an empty and an ignored slot.
-        if itemID > 1 then needed[itemID] = (needed[itemID] or 0) + 1 end
-    end
-    for itemID, count in pairs(needed) do
-        missing[itemID] = math.max(0, count - C_Item.GetItemCount(itemID))
-        found = found + missing[itemID]
-    end
-    for slot, itemID in pairs(itemIDs) do
+    local missing, found = Missing(setID)
+    for slot, itemID in pairs(C_EquipmentSet.GetItemIDs(setID)) do
         if slots[slot] and (missing[itemID] or 0) > 0 then return "misses an item for a slot" end
     end
     -- Another copy of the missing item can hide which slot it is.
@@ -224,7 +236,7 @@ function Swap()
         return
     end
 
-    local name, _, _, _, _, worn, _, numLost = C_EquipmentSet.GetEquipmentSetInfo(setID)
+    local name, _, _, _, _, worn = C_EquipmentSet.GetEquipmentSetInfo(setID)
     if tries >= MAX_TRIES then
         specOwed = false
         Print("could not put on all of " .. name .. ".")
@@ -232,7 +244,8 @@ function Swap()
     end
     tries = tries + 1
     if tries == 1 then
-        Say("putting on " .. name .. (numLost > 0 and (", %d missing."):format(numLost) or "."))
+        local numMissing = NumMissing(setID)
+        Say("putting on " .. name .. (numMissing > 0 and (", %d missing."):format(numMissing) or "."))
     end
     request = { set = setID, purpose = purpose, group = ActiveGroup(), worn = worn, before = db.ride,
         checkAt = GetTime() + SWAP_TIMEOUT }
