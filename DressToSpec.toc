@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: |cffcda552Dress|r to Spec
+## Category: Inventory
+## Notes: Change your spec, change your clothes. Links equipment sets to your specs and to riding.
+## Author: deface
+## Version: @project-version@
+## IconTexture: Interface\AddOns\DressToSpec\icon
+## SavedVariablesPerCharacter: DressToSpecDB
+
+DressToSpec.lua

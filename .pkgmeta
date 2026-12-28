@@ -1,0 +1,6 @@
+package-as: DressToSpec
+
+ignore:
+  - .luarc.json
+  - .github
+  - art

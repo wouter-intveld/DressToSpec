@@ -1,0 +1,15 @@
+{
+  "$schema": "https://raw.githubusercontent.com/LuaLS/vscode-lua/master/setting/schema.json",
+  "runtime.version": "Lua 5.1",
+  "workspace.library": [
+    "~/.local/share/wow-api/Annotations/Core"
+  ],
+  "workspace.checkThirdParty": false,
+  "diagnostics.globals": [
+    "DressToSpecDB",
+    "SLASH_DRESSTOSPEC1",
+    "SLASH_DRESSTOSPEC2",
+    "SlashCmdList",
+    "Settings"
+  ]
+}
