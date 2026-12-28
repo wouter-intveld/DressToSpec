@@ -27,8 +27,9 @@ saved per character. The Riding set is optional.
 - When you put on another set yourself while riding, that set stays on for
   the rest of the ride. A set that leaves riding gear on, such as weapons
   alone, does not count.
-- When a spec set ignores a slot that the riding set uses, the riding set
-  stays off. The addon could not take that riding gear off again.
+- When a spec set ignores a slot that the riding set uses, or misses its item
+  for that slot, the riding set stays off. The addon could not take that
+  riding gear off again. An item in your bank counts as missing.
 - The game blocks gear swaps in combat. When you are knocked off your mount
   into a fight, the riding gear stays on until the fight ends.
 - A spec without a set leaves your gear alone.

@@ -58,14 +58,30 @@ local function IsOn(setID)
     return isEquipped or numEquipped + numLost >= numItems, numEquipped
 end
 
--- Whether putting on the set takes off all of the riding set: it ignores no
--- slot that the riding set uses.
-local function Covers(setID, ridingID)
+-- Why putting on the set would leave riding gear on, or nil when it takes all
+-- of it off. The missing items are found by counting: GetItemLocations would
+-- name their slots, but crashes the Forever client for some sets.
+local function Gap(setID, ridingID)
+    local ignores = C_EquipmentSet.GetIgnoredSlots(setID)
     local ridingIgnores = C_EquipmentSet.GetIgnoredSlots(ridingID)
-    for slot, ignored in pairs(C_EquipmentSet.GetIgnoredSlots(setID)) do
-        if ignored and not ridingIgnores[slot] then return false end
+    for slot, ignored in pairs(ignores) do
+        if ignored and not ridingIgnores[slot] then return "ignores a slot" end
     end
-    return true
+    local needed, found = {}, 0
+    local itemIDs = C_EquipmentSet.GetItemIDs(setID)
+    for _, itemID in pairs(itemIDs) do
+        needed[itemID] = (needed[itemID] or 0) + 1
+    end
+    for slot, itemID in pairs(itemIDs) do
+        -- 0 and 1 stand for an empty and an ignored slot.
+        if itemID > 1 and C_Item.GetItemCount(itemID) < needed[itemID] then
+            if not ridingIgnores[slot] then return "misses an item for a slot" end
+            found = found + 1
+        end
+    end
+    -- Another copy of the missing item can hide which slot it is.
+    local _, _, _, _, _, _, _, numLost = C_EquipmentSet.GetEquipmentSetInfo(setID)
+    if found < numLost then return "misses an item, maybe for a slot" end
 end
 
 local function CanRide()
@@ -77,9 +93,8 @@ local function RidingProblem()
     if not Existing(db.riding) then return end
     local home = Existing(db.sets[ActiveGroup()])
     if not home then return "the active spec has no set" end
-    if not Covers(home, db.riding) then
-        return ("%s ignores a slot that %s uses"):format(SetName(home), SetName(db.riding))
-    end
+    local gap = Gap(home, db.riding)
+    if gap then return ("%s %s that %s uses"):format(SetName(home), gap, SetName(db.riding)) end
 end
 
 -- The set that belongs on now, what for, and the set to go back to after a
@@ -89,12 +104,12 @@ local function Target()
     local back = ride and Existing(ride.home)
     local home = Existing(db.sets[ActiveGroup()]) or back
     if not home then return end
-    if CanRide() and not override and Existing(db.riding) and Covers(home, db.riding) then
+    if CanRide() and not override and Existing(db.riding) and not Gap(home, db.riding) then
         return db.riding, "riding", home
     end
     -- The spec changed during the ride to a set that would leave riding gear on:
     -- the old one goes on first.
-    if back and back ~= home and Existing(ride.set) and not Covers(home, ride.set) then
+    if back and back ~= home and Existing(ride.set) and Gap(home, ride.set) then
         return back, "undo"
     end
     if ride or specOwed then return home, "spec" end
@@ -106,6 +121,11 @@ local function Arrived(setID, purpose, home)
     if purpose == "riding" then
         db.ride = { set = setID, home = home }
     else
+        local ridingID = db.ride and Existing(db.ride.set)
+        local gap = ridingID and Gap(setID, ridingID)
+        if gap then
+            Say(("some riding gear stays on: %s %s that %s uses."):format(SetName(setID), gap, SetName(ridingID)))
+        end
         db.ride = nil
         specOwed = purpose == "undo"
     end
@@ -220,7 +240,7 @@ local function OnSwapFinished(completed, setID)
     -- The riding set itself, or one that leaves riding gear on (weapons alone),
     -- does not end the ride.
     local ridingID = db.ride and Existing(db.ride.set)
-    if ridingID and (setID == ridingID or not Covers(setID, ridingID)) then return end
+    if ridingID and (setID == ridingID or Gap(setID, ridingID)) then return end
     override = IsMounted()
     db.ride, request = nil, nil
     specOwed, waiting = false, false
