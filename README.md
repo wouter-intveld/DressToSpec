@@ -8,8 +8,7 @@ World of Warcraft Forever.
 
 1. Save an equipment set for each spec in the Equipment Manager.
 2. Save an equipment set with your riding gear.
-3. In the riding set, ignore every slot that must not change. Your spec sets
-   must not ignore a slot that the riding set uses.
+3. In the riding set, ignore every slot that must not change.
 4. Point at a set in the Equipment Manager and click its cog.
 5. Select Primary spec, Secondary spec or Riding.
 6. Do steps 4 and 5 for each set.
@@ -27,14 +26,15 @@ saved per character. The Riding set is optional.
 - When you put on another set yourself while riding, that set stays on for
   the rest of the ride. A set that leaves riding gear on, such as weapons
   alone, does not count.
-- When a spec set ignores a slot that the riding set uses, or misses its item
-  for that slot, the riding set stays off. The addon could not take that
-  riding gear off again. An item in your bank counts as missing.
+- When the spec set cannot fill a slot that the riding set used, you get back
+  what you wore there before the ride. This happens when the spec set ignores
+  the slot, or when its item is in your bank or gone. When you wore nothing
+  there, or no longer carry the item, the riding gear goes to your bags. With
+  full bags, the riding gear stays on and the addon says so.
 - The game blocks gear swaps in combat. When you are knocked off your mount
   into a fight, the riding gear stays on until the fight ends.
 - A spec without a set leaves your gear alone.
-- When you delete a linked set, the addon removes the link. When no set is left
-  to go back to after a ride, the riding gear stays on and the addon says so.
+- When you delete a linked set, the addon removes the link.
 
 Do not use this addon together with another addon that swaps gear on a spec
 change or on mounting, such as the EllesmereUI Loadout Manager.

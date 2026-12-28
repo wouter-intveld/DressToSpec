@@ -10,6 +10,7 @@
     "SLASH_DRESSTOSPEC1",
     "SLASH_DRESSTOSPEC2",
     "SlashCmdList",
+    "NUM_BAG_SLOTS",
     "Settings"
   ]
 }

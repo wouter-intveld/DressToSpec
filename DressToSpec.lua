@@ -13,9 +13,12 @@ local LATE = 30 -- seconds in which a riding swap that was given up can still la
 --   riding: equipment set ID worn while mounted
 --     A link is false once its set was deleted: the game may give the ID to a new set.
 --   quiet: true turns the chat messages off
---   ride: from just before riding gear goes on until it is off again:
---     { set = the riding set, slots = the slots it changed, home = the set to go
---     back to when the active spec has none }. Saved for a logout or reload.
+--   ride: from just before riding gear goes on until it is off again. Saved for a
+--     logout or reload. { set = the riding set,
+--       slots[slot] = key of the item worn before the ride, false for none,
+--       gear[slot] = ID of the riding item, 0 for none,
+--       rest[slot] = what still has to go back on where the spec set left riding
+--         gear on; only once the spec set is on }
 local db
 
 local lastGroup -- the spec group last seen, to tell a real switch from other talent events
@@ -31,7 +34,7 @@ local loadTries = 0
 local waiting = false -- a swap waits for the end of combat or for resurrection
 local setsMissing = false -- riding gear must come off, but the set for that is not loaded yet
 local retryPending = false
-local saidStaysOn, saidStaysOff = false, false -- messages given: this ride, this session
+local saidStaysOn, saidStuck, saidStaysOff = false, false, false -- messages given: this ride (2), this session
 
 local function Print(msg)
     print(BRAND .. ": " .. msg)
@@ -59,24 +62,18 @@ end
 -- Swapping
 ---------------------------------------------------------------------------
 
--- How many of each item of the set you do not carry, and how many in total. The
--- game's own numLost leaves out items in the bank.
-local function Missing(setID)
-    local needed, missing, total = {}, {}, 0
+-- How many items of the set you do not carry. The game's own numLost leaves out
+-- items in the bank.
+local function NumMissing(setID)
+    local needed, total = {}, 0
     for _, itemID in pairs(C_EquipmentSet.GetItemIDs(setID)) do
         -- 0 and 1 stand for an empty and an ignored slot.
         if itemID > 1 then needed[itemID] = (needed[itemID] or 0) + 1 end
     end
     for itemID, count in pairs(needed) do
-        missing[itemID] = math.max(0, count - C_Item.GetItemCount(itemID))
-        total = total + missing[itemID]
+        total = total + math.max(0, count - C_Item.GetItemCount(itemID))
     end
-    return missing, total
-end
-
-local function NumMissing(setID)
     local _, _, _, _, _, _, _, numLost = C_EquipmentSet.GetEquipmentSetInfo(setID)
-    local _, total = Missing(setID)
     return math.max(numLost, total)
 end
 
@@ -87,28 +84,43 @@ local function IsOn(setID)
     return isEquipped or numEquipped + NumMissing(setID) >= numItems, numEquipped
 end
 
-local function SlotsOf(setID)
-    local slots = {}
-    for slot, ignored in pairs(C_EquipmentSet.GetIgnoredSlots(setID)) do
-        if not ignored then slots[slot] = true end
-    end
-    return slots
+-- Item ID, enchant, gems and suffix: tells copies of an item apart. The rest of
+-- a link changes with your level and spec.
+local function Key(link)
+    return link and link:match("item:([^:]*:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*)") or false
 end
 
--- Why putting on the set would leave riding gear on in these slots, or nil when
--- it takes all of it off. The missing items are found by counting: GetItemLocations
--- would name their slots, but crashes the Forever client for some sets.
-local function Gap(setID, slots)
-    for slot, ignored in pairs(C_EquipmentSet.GetIgnoredSlots(setID)) do
-        if ignored and slots[slot] then return "ignores a slot" end
+local function KeyID(key)
+    return key and tonumber(key:match("^%d+")) or 0
+end
+
+local function Worn(slot)
+    return Key(GetInventoryItemLink("player", slot))
+end
+
+-- What has to go back on where riding gear is still on with this set on: what
+-- you wore before the ride. setID nil: no set, so in every slot.
+local function Leftovers(setID)
+    local ride, rest = db.ride, {}
+    local ignores = setID and C_EquipmentSet.GetIgnoredSlots(setID) or {}
+    local itemIDs = setID and C_EquipmentSet.GetItemIDs(setID) or {}
+    for slot, before in pairs(ride.slots) do
+        local worn = Worn(slot)
+        local wornID = KeyID(worn)
+        if wornID == ride.gear[slot] then
+            local want = before
+            if setID and not ignores[slot] then
+                local itemID = itemIDs[slot] or 0
+                if itemID == wornID then
+                    want = worn
+                elseif itemID <= 1 then
+                    want = false
+                end
+            end
+            if want ~= worn then rest[slot] = want end
+        end
     end
-    local missing, found = Missing(setID)
-    for slot, itemID in pairs(C_EquipmentSet.GetItemIDs(setID)) do
-        if slots[slot] and (missing[itemID] or 0) > 0 then return "misses an item for a slot" end
-    end
-    -- Another copy of the missing item can hide which slot it is.
-    local _, _, _, _, _, _, _, numLost = C_EquipmentSet.GetEquipmentSetInfo(setID)
-    if found < numLost then return "misses an item, maybe for a slot" end
+    return rest
 end
 
 local function CanRide()
@@ -117,50 +129,43 @@ end
 
 -- Why the linked riding set does not go on, or nil.
 local function RidingProblem()
-    if not Existing(db.riding) then return end
-    local home = Existing(db.sets[ActiveGroup()])
-    if not home then return "the active spec has no set" end
-    local gap = Gap(home, SlotsOf(db.riding))
-    if gap then return ("%s %s that the riding set uses"):format(SetName(home), gap) end
+    if Existing(db.riding) and not Existing(db.sets[ActiveGroup()]) then return "the active spec has no set" end
 end
 
--- The set that belongs on now, what for, and the set to go back to after a
--- ride; or nil to leave the gear alone.
+-- The set that belongs on now and what for, or nil.
 local function Target()
-    local ride = db.ride
-    local back = ride and Existing(ride.home)
-    local home = Existing(db.sets[ActiveGroup()]) or back
+    local home = Existing(db.sets[ActiveGroup()])
     if not home then return end
-    local gap = ride and Gap(home, ride.slots)
-    if CanRide() and not override and not gap and Existing(db.riding) and not Gap(home, SlotsOf(db.riding)) then
-        return db.riding, "riding", home
-    end
-    -- The set of the new spec would leave riding gear on: the old one goes on first.
-    if gap and back and back ~= home then return back, "undo" end
-    if ride or specOwed then return home, "spec" end
+    if CanRide() and not override and Existing(db.riding) then return db.riding, "riding" end
+    if specOwed or (db.ride and not db.ride.rest) then return home, "spec" end
 end
 
 -- Done before the riding set goes on, so that no reload, deleted set or late
 -- swap can lose the way back.
-local function RecordRide(setID, home)
-    local slots = SlotsOf(setID)
-    if db.ride then
-        for slot in pairs(db.ride.slots) do slots[slot] = true end
+local function RecordRide(setID)
+    local old, slots, gear = db.ride, {}, {}
+    if old then
+        -- Riding gear is still on here, so what was worn before is known already.
+        for slot in pairs(old.rest or old.slots) do
+            slots[slot], gear[slot] = old.slots[slot], old.gear[slot]
+        end
     end
-    db.ride = { set = setID, slots = slots, home = home }
+    local itemIDs = C_EquipmentSet.GetItemIDs(setID)
+    for slot, ignored in pairs(C_EquipmentSet.GetIgnoredSlots(setID)) do
+        if not ignored then
+            if slots[slot] == nil then slots[slot] = Worn(slot) end
+            local itemID = itemIDs[slot] or 0
+            gear[slot] = itemID > 1 and itemID or 0
+        end
+    end
+    db.ride = { set = setID, slots = slots, gear = gear }
 end
 
 -- group: the active spec group when the swap was asked for.
-local function Arrived(setID, purpose, group)
+local function Arrived(purpose, group)
     request = nil
     tries = 0
-    if purpose == "riding" then return end
-    local gap = db.ride and Gap(setID, db.ride.slots)
-    if gap then
-        Print(("some riding gear stays on: %s %s that the riding set uses."):format(SetName(setID), gap))
-    end
-    db.ride = nil
-    specOwed = purpose == "undo" or (specOwed and group ~= ActiveGroup())
+    if purpose == "spec" and group == ActiveGroup() then specOwed = false end
 end
 
 -- The swap under way had its time: go by what is on, not by what the game reported.
@@ -169,7 +174,7 @@ local function Settle()
     request = nil
     local on, worn = IsOn(r.set)
     if on then
-        Arrived(r.set, r.purpose, r.group)
+        Arrived(r.purpose, r.group)
     elseif r.purpose == "riding" and worn <= r.worn then
         if not r.reported then expired = { set = r.set, ride = db.ride, at = GetTime() } end
         db.ride = r.before
@@ -189,6 +194,124 @@ local function RetryLater()
     C_Timer.After(RETRY, Retry)
 end
 
+-- In combat or dead: goes on afterwards.
+local function Blocked(ridingComesOff)
+    if not InCombatLockdown() and not UnitIsDeadOrGhost("player") then return false end
+    waiting = true
+    if ridingComesOff and not saidStaysOn then
+        saidStaysOn = true
+        Say("your riding gear stays on until you can swap.")
+    end
+    return true
+end
+
+local function Casting()
+    -- Only the type is looked at: the name can be a secret value. It needs the
+    -- local, as without a cast the call returns nothing and type() would fail.
+    local castName = UnitCastingInfo("player")
+    return type(castName) ~= "nil"
+end
+
+-- The bag slot with the item: that very copy, or another one unless that could
+-- be the riding item itself. Third result: it is there, but still moving.
+local function FindInBags(key, ridingID)
+    local otherBag, otherSlot, moving
+    for bag = 0, NUM_BAG_SLOTS do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) do
+            local info = C_Container.GetContainerItemInfo(bag, slot)
+            if info and info.itemID == KeyID(key) then
+                local exact = Key(info.hyperlink) == key
+                if exact or info.itemID ~= ridingID then
+                    if info.isLocked then
+                        moving = true
+                    elseif exact then
+                        return bag, slot
+                    else
+                        otherBag, otherSlot = bag, slot
+                    end
+                end
+            end
+        end
+    end
+    return otherBag, otherSlot, moving
+end
+
+local function FreeBagSlot(used)
+    for bag = 0, NUM_BAG_SLOTS do
+        local _, family = C_Container.GetContainerNumFreeSlots(bag)
+        if family == 0 then
+            for _, slot in ipairs(C_Container.GetContainerFreeSlots(bag) or {}) do
+                if not used[bag * 1000 + slot] then return bag, slot end
+            end
+        end
+    end
+end
+
+-- Starts the move for one slot. Returns "moving", "full" or, with nothing left to
+-- do, "done".
+local function PutBackSlot(slot, want, used)
+    if IsInventoryItemLocked(slot) then return "moving" end
+    if want then
+        local bag, bagSlot, moving = FindInBags(want, db.ride.gear[slot])
+        if bag then
+            C_Container.PickupContainerItem(bag, bagSlot)
+            EquipCursorItem(slot)
+            ClearCursor()
+            return "moving"
+        end
+        if moving then return "moving" end
+    end
+    -- Nothing was worn here, or you no longer carry it.
+    if not Worn(slot) then return "done" end
+    local bag, bagSlot = FreeBagSlot(used)
+    if not bag then return "full" end
+    used[bag * 1000 + bagSlot] = true
+    PickupInventoryItem(slot)
+    C_Container.PickupContainerItem(bag, bagSlot)
+    ClearCursor()
+    return "moving"
+end
+
+-- The last step of a ride: riding gear that the spec set left on comes off.
+local function PutBack()
+    local rest = db.ride.rest
+    for slot, want in pairs(rest) do
+        local worn = Worn(slot)
+        -- Back on, or you put something else there yourself.
+        if worn == want or KeyID(worn) ~= db.ride.gear[slot] then rest[slot] = nil end
+    end
+    if next(rest) == nil then
+        db.ride = nil
+        return
+    end
+    if Blocked(true) then return end
+    if Casting() or GetCursorInfo() then
+        RetryLater()
+        return
+    end
+    local moving, full, used = false, false, {}
+    if tries < MAX_TRIES then
+        for slot, want in pairs(rest) do
+            local state = PutBackSlot(slot, want, used)
+            if state == "done" then rest[slot] = nil end
+            moving = moving or state == "moving"
+            full = full or state == "full"
+        end
+    end
+    if next(rest) == nil then
+        db.ride = nil
+    elseif moving then
+        tries = tries + 1
+        RetryLater()
+    else
+        waiting = true -- tried again after the next fight, ride or loading screen
+        if not saidStuck then
+            saidStuck = true
+            Print("some riding gear stays on: " .. (full and "your bags are full." or "it could not be taken off."))
+        end
+    end
+end
+
 function Swap()
     waiting, setsMissing = false, false
     if request then
@@ -198,50 +321,52 @@ function Swap()
         end
         Settle()
     end
-    local setID, purpose, home = Target()
+    local setID, purpose = Target()
     if not setID then
         specOwed = false
-        if db.ride and not CanRide() then
+        local ride = db.ride
+        if not ride or (CanRide() and not ride.rest) then return end
+        if not ride.rest then
             -- A deleted set has no ID here any more, so one with an ID is still to load.
-            setsMissing = (db.sets[ActiveGroup()] or db.ride.home) and true or false
-            if setsMissing and loadTries < MAX_LOAD_TRIES then
+            if db.sets[ActiveGroup()] and loadTries < MAX_LOAD_TRIES then
+                setsMissing = true
                 loadTries = loadTries + 1
                 RetryLater()
-            elseif not saidStaysOn then
-                saidStaysOn = true
-                Print("your riding gear stays on: there is no set to go back to.")
+                return
+            end
+            ride.rest = Leftovers()
+        end
+        PutBack()
+        return
+    end
+    local isOn = IsOn(setID)
+    if not isOn then
+        if Blocked(db.ride and purpose == "spec") then return end
+        if Casting() or C_EquipmentSet.EquipmentSetContainsLockedItems(setID) then
+            RetryLater()
+            return
+        end
+        if tries >= MAX_TRIES then
+            Print("could not put on all of " .. C_EquipmentSet.GetEquipmentSetInfo(setID) .. ".")
+            if purpose == "riding" then return end
+            isOn = true -- as far as it goes
+        end
+    end
+    if isOn then
+        tries = 0
+        if purpose == "riding" then
+            RecordRide(setID)
+        else
+            specOwed = false
+            if db.ride then
+                db.ride.rest = Leftovers(setID)
+                PutBack()
             end
         end
         return
     end
-    if IsOn(setID) then
-        if purpose == "riding" then RecordRide(setID, home) end
-        Arrived(setID, purpose, ActiveGroup())
-        if purpose == "undo" then Swap() end
-        return
-    end
-    if InCombatLockdown() or UnitIsDeadOrGhost("player") then
-        waiting = true
-        if db.ride and purpose ~= "riding" and not saidStaysOn then
-            saidStaysOn = true
-            Say("your riding gear stays on until you can swap.")
-        end
-        return
-    end
-    -- Only the type is looked at: the name can be a secret value. It needs the
-    -- local, as without a cast the call returns nothing and type() would fail.
-    local castName = UnitCastingInfo("player")
-    if type(castName) ~= "nil" or C_EquipmentSet.EquipmentSetContainsLockedItems(setID) then
-        RetryLater()
-        return
-    end
 
     local name, _, _, _, _, worn = C_EquipmentSet.GetEquipmentSetInfo(setID)
-    if tries >= MAX_TRIES then
-        specOwed = false
-        Print("could not put on all of " .. name .. ".")
-        return
-    end
     tries = tries + 1
     if tries == 1 then
         local numMissing = NumMissing(setID)
@@ -251,7 +376,7 @@ function Swap()
         checkAt = GetTime() + SWAP_TIMEOUT }
     if purpose == "riding" then
         expired = nil
-        RecordRide(setID, home)
+        RecordRide(setID)
     end
     if C_EquipmentSet.UseEquipmentSet(setID) == false and request then
         if purpose == "riding" then db.ride = request.before end
@@ -270,7 +395,7 @@ local function OnSwapFinished(completed, setID)
     if issecretvalue(setID) or setID == nil then return end
     if request and setID == request.set then
         if IsOn(setID) then
-            Arrived(setID, request.purpose, request.group)
+            Arrived(request.purpose, request.group)
             Swap() -- you may have mounted or dismounted meanwhile
         else
             request.checkAt = GetTime() + SETTLE
@@ -293,7 +418,12 @@ local function OnSwapFinished(completed, setID)
     end
     -- The riding set itself, or one that leaves riding gear on (weapons alone),
     -- does not end the ride.
-    if db.ride and (setID == db.ride.set or Gap(setID, db.ride.slots)) then return end
+    if db.ride then
+        if setID == db.ride.set or next(Leftovers(setID)) ~= nil then return end
+        for slot, ignored in pairs(C_EquipmentSet.GetIgnoredSlots(setID)) do
+            if ignored and db.ride.slots[slot] ~= nil then return end
+        end
+    end
     override = IsMounted()
     db.ride, request = nil, nil
     specOwed, waiting = false, false
@@ -303,7 +433,7 @@ local function OnMountChanged()
     if IsMounted() ~= mounted then
         mounted = IsMounted()
         override = false
-        if mounted then saidStaysOn = false end
+        if mounted then saidStaysOn, saidStuck = false, false end
     end
     local problem = CanRide() and not saidStaysOff and RidingProblem()
     if problem then
@@ -320,7 +450,6 @@ local function OnSetDeleted(setID)
     if db.riding == setID then db.riding = false end
     for _, ride in pairs({ db.ride, request and request.before, expired and expired.ride }) do
         if ride.set == setID then ride.set = false end
-        if ride.home == setID then ride.home = false end
     end
     if request and request.set == setID then request = nil end
 end
@@ -418,7 +547,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2)
         if arg1 ~= ADDON then return end
         DressToSpecDB = DressToSpecDB or { sets = {} }
         db = DressToSpecDB
-        if db.ride and not db.ride.slots then db.ride.slots = {} end -- saved by v0.1.1 or older
+        -- Saved by v0.1.2 or older.
+        if db.ride and not db.ride.gear then db.ride.slots, db.ride.gear = {}, {} end
         frame:UnregisterEvent("ADDON_LOADED")
         RegisterSettings()
         hooksecurefunc(C_EquipmentSet, "DeleteEquipmentSet", OnSetDeleted)
