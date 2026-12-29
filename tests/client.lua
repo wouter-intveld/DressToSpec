@@ -449,30 +449,6 @@ end
 
 function Fake:db() return self.envNow.DressToSpecDB end
 
--- A file-level local of the addon, by name.
-function Fake:up(name)
-    local seen, found = {}, nil
-    local function walk(fn)
-        if seen[fn] or found then return end
-        seen[fn] = true
-        local i = 1
-        while true do
-            local n, v = debug.getupvalue(fn, i)
-            if not n then break end
-            if n == name then
-                found = { v }
-                return
-            end
-            if type(v) == "function" then walk(v) end
-            i = i + 1
-        end
-    end
-    for _, f in ipairs(self.frames) do
-        if f.handler then walk(f.handler) end
-    end
-    return found and found[1]
-end
-
 ---------------------------------------------------------------------------
 -- What the player does
 ---------------------------------------------------------------------------
