@@ -218,7 +218,7 @@ scenario("deleted: riding set deleted while riding", function(expect)
     w:dismount()
     w:advance(10)
     expect(sameAsStart(w), "gear as before the ride: " .. w:worn())
-    expect(w:db().riding == false, "link removed")
+    expect(w:db().riding == nil, "link removed")
     return w
 end)
 
@@ -524,6 +524,67 @@ scenario("override: a loading screen ends the ride without a mount event", funct
     w:mount()
     w:advance(10)
     expect(w.inv[13] == w.it.rTrinket, "riding gear on for the new ride, but: " .. w:worn())
+    return w
+end)
+
+scenario("link: the active spec's set goes on at once", function(expect)
+    local w = K.world()
+    w:choose("DressToSpec_primary", K.PVP)
+    w:advance(5)
+    expect(w.inv[8] == w.it.pFeet, "pvp boots on: " .. w:worn())
+    w:choose("DressToSpec_secondary", K.PRIMARY)
+    w:advance(5)
+    expect(w.inv[8] == w.it.pFeet, "the other spec's set stays off: " .. w:worn())
+    return w
+end)
+
+scenario("link: the riding set goes on and comes off during a ride", function(expect)
+    local w = K.world({ homeIgnores = 13, links = function(db) db.riding = nil end })
+    w:mount()
+    w:advance(5)
+    w:choose("DressToSpec_riding", K.RIDING)
+    w:advance(5)
+    expect(w.inv[13] == w.it.rTrinket, "riding crop on: " .. w:worn())
+    w:choose("DressToSpec_riding", -1)
+    w:advance(10)
+    expect(sameAsStart(w), "gear as before the ride: " .. w:worn())
+    return w
+end)
+
+scenario("slash: a deleted link shows as none", function(expect)
+    local w = K.world({ links = function(db) db.sets[2] = false end })
+    w.envNow.C_EquipmentSet.DeleteEquipmentSet(K.RIDING)
+    w:slash("")
+    expect(said(w, "Riding: none"), "the riding link is gone")
+    expect(said(w, "Secondary: none"), "a link that an older version cleared is gone")
+    return w
+end)
+
+scenario("slash: says why the riding set stays off", function(expect)
+    local w = K.world()
+    w:slash("")
+    expect(not said(w, "(off: "), "nothing keeps it off")
+    w:zone(true)
+    w:slash("")
+    expect(said(w, "(off: you are in an instance)"), "instance")
+    w:zone(false)
+    w:mount()
+    w:advance(5)
+    w:manual(K.PVP)
+    w:advance(5)
+    w:slash("")
+    expect(said(w, "(off: you put on another set during this ride)"), "own set")
+    return w
+end)
+
+scenario("slash: the settings do not open in combat", function(expect)
+    local w = K.world()
+    w:fight()
+    w:slash("options")
+    expect(not w.settingsOpened and said(w, "cannot be opened in combat"), "stays closed and says so")
+    w:peace()
+    w:slash("options")
+    expect(w.settingsOpened, "opens after the fight")
     return w
 end)
 

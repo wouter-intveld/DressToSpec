@@ -14,7 +14,8 @@ World of Warcraft Forever.
 6. Do steps 4 and 5 for each set.
 
 You can also choose the sets in the settings (`/dts options`). Choices are
-saved per character. The Riding set is optional.
+saved per character. The Riding set is optional. When you choose a set that
+belongs on now, the addon puts it on at once.
 
 ## What it does
 
@@ -23,8 +24,9 @@ saved per character. The Riding set is optional.
   needs a set on your active spec, so there is something to go back to.
 - When you dismount, the addon puts on the full set of your active spec. A
   piece you swapped by hand before the ride is replaced.
-- When you put on another set yourself while riding, that set stays on for
-  the rest of the ride. A set that leaves riding gear on, such as weapons
+- When you put on another set yourself while riding, that set stays on, also
+  after you dismount. Your spec set comes back at the next spec switch or
+  after the next ride. A set that leaves riding gear on, such as weapons
   alone, does not count.
 - When the spec set cannot fill a slot that the riding set used, you get back
   what you wore there before the ride. This happens when the spec set ignores
@@ -42,4 +44,4 @@ change or on mounting, such as the EllesmereUI Loadout Manager.
 ## Commands
 
 - `/dts` - show the linked sets, and why the riding set stays off
-- `/dts options` - open the settings (also under Options > AddOns)
+- `/dts options` - open the settings (also under Options > AddOns), not in combat

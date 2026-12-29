@@ -11,7 +11,6 @@ local LATE = 30 -- seconds out of combat in which a riding swap can still land
 -- Per character:
 --   sets[group]: equipment set ID for spec group 1 (Primary) and 2 (Secondary)
 --   riding: equipment set ID worn while mounted
---     A link is false once its set was deleted: the game may give the ID to a new set.
 --   quiet: true turns the chat messages off
 --   ride: from just before riding gear goes on until it is off again. Saved for a
 --     logout or reload. { set = the riding set,
@@ -49,8 +48,8 @@ local function Existing(setID)
 end
 
 local function SetName(setID)
-    if setID == nil then return "none" end
-    return Existing(setID) and C_EquipmentSet.GetEquipmentSetInfo(setID) or "deleted set"
+    if not setID then return "none" end -- false: deleted, saved by v0.1.4 or older
+    return Existing(setID) and C_EquipmentSet.GetEquipmentSetInfo(setID) or "not found"
 end
 
 local function ActiveGroup()
@@ -466,27 +465,40 @@ local function OnMountChanged()
     Start()
 end
 
+-- The game may give the ID to a new set.
 local function OnSetDeleted(setID)
     for group = 1, 2 do
-        if db.sets[group] == setID then db.sets[group] = false end
+        if db.sets[group] == setID then db.sets[group] = nil end
     end
-    if db.riding == setID then db.riding = false end
-    if db.ride and db.ride.set == setID then db.ride.set = false end
+    if db.riding == setID then db.riding = nil end
+    if db.ride and db.ride.set == setID then db.ride.set = nil end
     if request and request.set == setID then request = nil end
 end
 
 ---------------------------------------------------------------------------
 -- Linking sets: the settings panel and the Equipment Manager's cog menu
 ---------------------------------------------------------------------------
+
+-- A set that belongs on now goes on at once.
+local function LinkSpec(group, setID)
+    db.sets[group] = setID
+    if group == ActiveGroup() then db.specOwed = setID ~= nil end
+    Start()
+end
+
 local LINKS = {
     { key = "primary", name = "Primary spec", tooltip = "The equipment set for your primary spec.",
-        get = function() return db.sets[1] end, set = function(setID) db.sets[1] = setID end },
+        get = function() return db.sets[1] end, set = function(setID) LinkSpec(1, setID) end },
     { key = "secondary", name = "Secondary spec", tooltip = "The equipment set for your secondary spec.",
-        get = function() return db.sets[2] end, set = function(setID) db.sets[2] = setID end },
+        get = function() return db.sets[2] end, set = function(setID) LinkSpec(2, setID) end },
     { key = "riding", name = "Riding",
         tooltip = "The equipment set to wear while mounted outside instances. Ignore every slot in it that should not "
             .. "change. It needs a set on your active spec to go back to.",
-        get = function() return db.riding end, set = function(setID) db.riding = setID end },
+        get = function() return db.riding end,
+        set = function(setID)
+            db.riding = setID
+            Start()
+        end },
 }
 
 local settingsCategory
@@ -539,6 +551,16 @@ end)
 ---------------------------------------------------------------------------
 -- Slash commands
 ---------------------------------------------------------------------------
+
+-- Why the linked riding set would not go on if you mounted here, or nil.
+local function RidingOff()
+    if not Existing(db.riding) then return end
+    if RidingProblem() then return RidingProblem() end
+    if UnitOnTaxi("player") then return "you are on a flight path" end
+    if IsInInstance() then return "you are in an instance" end
+    if db.override then return "you put on another set during this ride" end
+end
+
 SLASH_DRESSTOSPEC1 = "/dts"
 SLASH_DRESSTOSPEC2 = "/dresstospec"
 SlashCmdList.DRESSTOSPEC = function(msg)
@@ -547,10 +569,14 @@ SlashCmdList.DRESSTOSPEC = function(msg)
         local group = ActiveGroup()
         Print("Primary: " .. SetName(db.sets[1]) .. (group == 1 and " (active)" or ""))
         Print("Secondary: " .. SetName(db.sets[2]) .. (group == 2 and " (active)" or ""))
-        local problem = RidingProblem()
+        local problem = RidingOff()
         Print("Riding: " .. SetName(db.riding) .. (problem and " (off: " .. problem .. ")" or ""))
     elseif cmd == "options" or cmd == "config" then
-        Settings.OpenToCategory(settingsCategory:GetID())
+        if InCombatLockdown() then
+            Print("the settings cannot be opened in combat.")
+        else
+            Settings.OpenToCategory(settingsCategory:GetID())
+        end
     else
         Print("commands:")
         print("  /dts - show the linked sets")

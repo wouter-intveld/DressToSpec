@@ -4,8 +4,6 @@
 local Fake = {}
 Fake.__index = Fake
 
-local unpack = unpack or table.unpack
-
 local function deepcopy(v)
     if type(v) ~= "table" then return v end
     local t = {}
@@ -30,6 +28,7 @@ function Fake.new(opts)
     w.group = 1
     w.log, w.errors, w.trace = {}, {}, {}
     w.frames = {}
+    w.settings = {} -- [variable] = { get, set }
     w.uses = 0 -- UseEquipmentSet calls
     return w
 end
@@ -422,8 +421,12 @@ function Fake:env()
     env.Settings = {
         VarType = { Number = "number", Boolean = "boolean" },
         RegisterVerticalLayoutCategory = function() return { GetID = function() return 1 end } end,
-        RegisterProxySetting = function() return {} end,
-        CreateDropdown = noop, CreateCheckbox = noop, RegisterAddOnCategory = noop, OpenToCategory = noop,
+        RegisterProxySetting = function(_, variable, _, _, _, get, set)
+            w.settings[variable] = { get = get, set = set }
+            return {}
+        end,
+        OpenToCategory = function() w.settingsOpened = true end,
+        CreateDropdown = noop, CreateCheckbox = noop, RegisterAddOnCategory = noop,
         CreateControlTextContainer = function() return { Add = noop, GetData = function() return {} end } end,
     }
     env.Menu = { ModifyMenu = function(_, fn) w.menuHook = fn end }
@@ -492,6 +495,14 @@ function Fake:zone(instance)
     self.instance = instance or false
     self:fire("PLAYER_ENTERING_WORLD", false, false)
 end
+
+-- Like the settings panel, which skips a value that is chosen already.
+function Fake:choose(variable, value)
+    local setting = self.settings[variable]
+    if setting.get() ~= value then self:call(setting.set, value) end
+end
+
+function Fake:slash(msg) self:call(self.envNow.SlashCmdList.DRESSTOSPEC, msg) end
 
 function Fake:manual(id) return self:useSet(id, "player") end
 
