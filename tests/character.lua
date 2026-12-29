@@ -6,6 +6,8 @@ K.RIDING, K.PRIMARY, K.SECONDARY, K.PVP, K.WEAPONS = 2, 0, 1, 3, 4
 
 -- Slots: 1 head, 5 chest, 8 feet, 10 hands, 13 and 14 trinkets, 16 main hand.
 -- opts.homeIgnores: slot that both spec sets ignore; the player wears a Lucky Coin there.
+-- opts.ridingBootsOnly: the riding set is just the boots.
+-- opts.ridingBanked: the riding gloves are in the bank.
 -- opts.banked: the Primary set's boots are in the bank; the player wears Old Boots.
 function K.world(opts)
     opts = opts or {}
@@ -59,7 +61,8 @@ function K.world(opts)
 
     w:addSet(K.PRIMARY, "Primary", primary)
     w:addSet(K.SECONDARY, "Secondary", secondary)
-    w:addSet(K.RIDING, "Riding", { [8] = it.rFeet, [10] = it.rHands, [13] = it.rTrinket })
+    w:addSet(K.RIDING, "Riding", opts.ridingBootsOnly and { [8] = it.rFeet }
+        or { [8] = it.rFeet, [10] = it.rHands, [13] = it.rTrinket })
     w:addSet(K.PVP, "PvP", { [1] = it.pHead, [5] = it.pChest, [8] = it.pFeet, [10] = it.pHands,
         [13] = it.pTrinket, [14] = it.trinket2, [16] = it.pWeapon })
     w:addSet(K.WEAPONS, "Weapons", { [16] = it.pWeapon })

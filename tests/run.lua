@@ -304,5 +304,137 @@ scenario("spec set with a banked piece: one swap on a spec change", function(exp
     return w
 end)
 
+scenario("late swap: a set chosen just before mounting is still going on", function(expect)
+    local w = K.world({ homeIgnores = 13, swapDelay = 0.7 })
+    w:manual(K.PVP)
+    w:advance(0.5)
+    w:mount()
+    w:advance(10)
+    w:dismount()
+    w:advance(10)
+    expect(K.ridingOn(w) == nil, "riding gear off after the ride, but on: " .. tostring(K.ridingOn(w)))
+    return w
+end)
+
+scenario("late swap: the riding set lands after a fight, still riding", function(expect)
+    local w = K.world({ homeIgnores = 13, combatLanding = "queue", queuedFirst = true })
+    w:mount()
+    w:advance(0.1)
+    w:fight()
+    w:advance(5)
+    w:peace()
+    w:advance(5)
+    expect(w.inv[13] == w.it.rTrinket, "riding crop on while riding")
+    local before = w:db().ride and w:db().ride.slots[13]
+    expect(before and before:find("^513:"), "ride record holds the coin for slot 13, holds: " .. tostring(before))
+    w:dismount()
+    w:advance(10)
+    expect(sameAsStart(w), "gear as before the ride, but: " .. w:worn())
+    return w
+end)
+
+scenario("late swap: the riding set lands after a short fight, on foot", function(expect)
+    local w = K.world({ homeIgnores = 13, combatLanding = "queue", queuedFirst = true })
+    w:mount()
+    w:advance(0.1)
+    w:fight()
+    w:dismount()
+    w:advance(10)
+    w:peace()
+    w:advance(10)
+    expect(sameAsStart(w), "gear as before the ride, but: " .. w:worn())
+    return w
+end)
+
+scenario("late swap: the riding set lands after a long fight, on foot", function(expect)
+    local w = K.world({ homeIgnores = 13, combatLanding = "queue", queuedFirst = true })
+    w:mount()
+    w:advance(0.1)
+    w:fight()
+    w:dismount()
+    w:advance(40)
+    w:peace()
+    w:advance(10)
+    expect(sameAsStart(w), "gear as before the ride, but: " .. w:worn())
+    return w
+end)
+
+scenario("late swap: the riding set lands after you chose a set on foot", function(expect)
+    local w = K.world()
+    w.nextSwapDelay = 4
+    w:mount()
+    w:advance(0.1)
+    w:dismount()
+    w:advance(3.2)
+    w:manual(K.PVP)
+    w:advance(40)
+    expect(K.ridingOn(w) == nil, "riding gear off: " .. w:worn())
+    expect(w:db().ride == nil, "ride record gone")
+    expect(w:timers() == 0, "no timer left")
+    return w
+end)
+
+scenario("late swap: the game reports the riding set before it is on", function(expect)
+    local w = K.world()
+    w.nextSwapDelay = 0.8
+    w:mount()
+    w:advance(0.1)
+    w:fire("EQUIPMENT_SWAP_FINISHED", true, K.RIDING)
+    w:dismount()
+    w:advance(40)
+    expect(sameAsStart(w), "gear as before the ride: " .. w:worn())
+    return w
+end)
+
+scenario("ride: a piece swapped by hand while riding, the spec set still comes back", function(expect)
+    local w = K.world({ ridingBootsOnly = true })
+    w:mount()
+    w:advance(5)
+    local b, s = w:findInBags(w.it.oldFeet)
+    w.bags[b].items[s], w.inv[8] = w.inv[8], w.it.oldFeet
+    w:dismount()
+    w:advance(10)
+    expect(sameAsStart(w), "gear as before the ride: " .. w:worn())
+    return w
+end)
+
+scenario("ride: riding gear that stayed on was replaced by hand before the next ride", function(expect)
+    local w = K.world({ homeIgnores = 13 })
+    w:putInBag(w.inv[13])
+    w.inv[13] = nil
+    w:mount()
+    w:advance(5)
+    local n = 0
+    while w:freeSlot() do
+        n = n + 1
+        w:putInBag(w:item(900 + n, "Junk" .. n))
+    end
+    w:dismount()
+    w:advance(10)
+    expect(w.inv[13] == w.it.rTrinket, "riding crop still on")
+    local b, s = w:findInBags(w.it.pTrinket)
+    w.bags[b].items[s], w.inv[13] = w.inv[13], w.it.pTrinket
+    w.bags[0].items[w.bags[0].size] = nil
+    w:mount()
+    w:advance(5)
+    w:dismount()
+    w:advance(10)
+    expect(w.inv[13] == w.it.pTrinket, "the new trinket is back: " .. w:worn())
+    return w
+end)
+
+scenario("override: a riding piece that never went on does not undo your set", function(expect)
+    local w = K.world({ ridingBanked = true })
+    w.sets[K.PVP].slots[10] = 1
+    w:mount()
+    w:advance(5)
+    w:manual(K.PVP)
+    w:advance(5)
+    w:dismount()
+    w:advance(10)
+    expect(w.inv[8] == w.it.pFeet, "pvp boots still on: " .. w:worn())
+    return w
+end)
+
 print(("%d scenarios, %d failed"):format(total, failed))
 os.exit(failed == 0 and 0 or 1)

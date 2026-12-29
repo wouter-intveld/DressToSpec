@@ -6,7 +6,7 @@ local SETTLE = 0.3 -- seconds after a swap ends before gear that is not on count
 local SWAP_TIMEOUT = 3 -- seconds after which a swap that never reported back is judged by what is on
 local MAX_TRIES = 5
 local MAX_LOAD_TRIES = 20 -- looks for sets that are not loaded yet
-local LATE = 30 -- seconds in which a riding swap that was given up can still land
+local LATE = 30 -- seconds out of combat in which a riding swap can still land
 
 -- Per character:
 --   sets[group]: equipment set ID for spec group 1 (Primary) and 2 (Secondary)
@@ -15,6 +15,7 @@ local LATE = 30 -- seconds in which a riding swap that was given up can still la
 --   quiet: true turns the chat messages off
 --   ride: from just before riding gear goes on until it is off again. Saved for a
 --     logout or reload. { set = the riding set,
+--       at = when it was asked for, nil once it was seen on,
 --       slots[slot] = key of the item worn before the ride, false for none,
 --       gear[slot] = ID of the riding item, 0 for none,
 --       rest[slot] = what still has to go back on where the spec set left riding
@@ -25,10 +26,8 @@ local lastGroup -- the spec group last seen, to tell a real switch from other ta
 local specOwed = false -- the spec changed and its set is not on yet
 local mounted = false -- as last seen, to tell when a ride starts or ends
 local override = false -- you put on a set yourself during this ride, so it stays on
--- The swap under way: { set, purpose, group = the active spec group, worn = pieces
--- on before, before = db.ride before, checkAt, reported }
+-- The swap under way: { set, checkAt }
 local request
-local expired -- a riding swap given up without word from the game: { set, ride, at }
 local tries = 0 -- swaps asked for since the last event that called for one
 local loadTries = 0
 local waiting = false -- a swap waits for the end of combat or for resurrection
@@ -132,22 +131,34 @@ local function RidingProblem()
     if Existing(db.riding) and not Existing(db.sets[ActiveGroup()]) then return "the active spec has no set" end
 end
 
+-- Riding gear of the ride is on in some slot.
+local function RidingOn()
+    local ride = db.ride
+    for slot, itemID in pairs(ride.gear) do
+        if KeyID(Worn(slot)) == itemID and (itemID ~= 0 or ride.slots[slot]) then return true end
+    end
+    return false
+end
+
 -- The set that belongs on now and what for, or nil.
 local function Target()
     local home = Existing(db.sets[ActiveGroup()])
     if not home then return end
     if CanRide() and not override and Existing(db.riding) then return db.riding, "riding" end
-    if specOwed or (db.ride and not db.ride.rest) then return home, "spec" end
+    if specOwed or (db.ride and not db.ride.rest and (not db.ride.at or RidingOn())) then return home, "spec" end
 end
 
 -- Done before the riding set goes on, so that no reload, deleted set or late
 -- swap can lose the way back.
-local function RecordRide(setID)
+-- askedAt: when the swap was asked for, nil once the riding set is on.
+local function RecordRide(setID, askedAt)
     local old, slots, gear = db.ride, {}, {}
     if old then
-        -- Riding gear is still on here, so what was worn before is known already.
-        for slot in pairs(old.rest or old.slots) do
-            slots[slot], gear[slot] = old.slots[slot], old.gear[slot]
+        -- Where riding gear is still on, what was worn before is known already.
+        for slot, itemID in pairs(old.gear) do
+            if KeyID(Worn(slot)) == itemID and (itemID ~= 0 or old.slots[slot]) then
+                slots[slot], gear[slot] = old.slots[slot], itemID
+            end
         end
     end
     local itemIDs = C_EquipmentSet.GetItemIDs(setID)
@@ -158,27 +169,16 @@ local function RecordRide(setID)
             gear[slot] = itemID > 1 and itemID or 0
         end
     end
-    db.ride = { set = setID, slots = slots, gear = gear }
+    db.ride = { set = setID, slots = slots, gear = gear, at = askedAt }
 end
 
--- group: the active spec group when the swap was asked for.
-local function Arrived(purpose, group)
-    request = nil
-    tries = 0
-    if purpose == "spec" and group == ActiveGroup() then specOwed = false end
-end
-
--- The swap under way had its time: go by what is on, not by what the game reported.
+-- The swap under way is over: go by what is on, not by what the game reported.
 local function Settle()
-    local r = request
+    local setID = request.set
     request = nil
-    local on, worn = IsOn(r.set)
-    if on then
-        Arrived(r.purpose, r.group)
-    elseif r.purpose == "riding" and worn <= r.worn then
-        if not r.reported then expired = { set = r.set, ride = db.ride, at = GetTime() } end
-        db.ride = r.before
-    end
+    if not IsOn(setID) then return end
+    tries = 0
+    if db.ride and db.ride.set == setID then db.ride.at = nil end
 end
 
 local Swap
@@ -327,6 +327,13 @@ function Swap()
         local ride = db.ride
         if not ride or (CanRide() and not ride.rest) then return end
         if not ride.rest then
+            if not RidingOn() then
+                -- No riding gear is on, so the ride is over. A swap still under way can land for a while.
+                if ride.at and InCombatLockdown() then ride.at = GetTime() end -- lands after the fight
+                local age = ride.at and GetTime() - ride.at
+                if not age or age < 0 or age >= LATE then db.ride = nil else RetryLater() end
+                return
+            end
             -- A deleted set has no ID here any more, so one with an ID is still to load.
             if db.sets[ActiveGroup()] and loadTries < MAX_LOAD_TRIES then
                 setsMissing = true
@@ -366,22 +373,15 @@ function Swap()
         return
     end
 
-    local name, _, _, _, _, worn = C_EquipmentSet.GetEquipmentSetInfo(setID)
+    local name = C_EquipmentSet.GetEquipmentSetInfo(setID)
     tries = tries + 1
     if tries == 1 then
         local numMissing = NumMissing(setID)
         Say("putting on " .. name .. (numMissing > 0 and (", %d missing."):format(numMissing) or "."))
     end
-    request = { set = setID, purpose = purpose, group = ActiveGroup(), worn = worn, before = db.ride,
-        checkAt = GetTime() + SWAP_TIMEOUT }
-    if purpose == "riding" then
-        expired = nil
-        RecordRide(setID)
-    end
-    if C_EquipmentSet.UseEquipmentSet(setID) == false and request then
-        if purpose == "riding" then db.ride = request.before end
-        request = nil
-    end
+    request = { set = setID, checkAt = GetTime() + SWAP_TIMEOUT }
+    if purpose == "riding" then RecordRide(setID, GetTime()) end
+    if C_EquipmentSet.UseEquipmentSet(setID) == false and request and request.set == setID then request = nil end
     RetryLater()
 end
 
@@ -395,38 +395,40 @@ local function OnSwapFinished(completed, setID)
     if issecretvalue(setID) or setID == nil then return end
     if request and setID == request.set then
         if IsOn(setID) then
-            Arrived(request.purpose, request.group)
+            Settle()
             Swap() -- you may have mounted or dismounted meanwhile
         else
             request.checkAt = GetTime() + SETTLE
-            request.reported = true
         end
         return
     end
     -- You put on a set yourself, or a swap of ours reported back late. The game
     -- can call a swap completed that combat cut short, so the set must be on.
     if not completed or not IsOn(setID) then return end
+    -- While a swap of ours is under way, a set that lands is not a choice for this ride.
+    if request then return end
     if setID == db.riding and CanRide() then
         override = false
-        Start()
-        return
-    end
-    if expired and setID == expired.set and GetTime() - expired.at < LATE then
-        db.ride, expired = expired.ride, nil
         Start()
         return
     end
     -- The riding set itself, or one that leaves riding gear on (weapons alone),
     -- does not end the ride.
     if db.ride then
-        if setID == db.ride.set or next(Leftovers(setID)) ~= nil then return end
+        if setID == db.ride.set then
+            Start() -- a swap of ours can land late: the ride ends as usual
+            return
+        end
+        if next(Leftovers(setID)) ~= nil then return end
         for slot, ignored in pairs(C_EquipmentSet.GetIgnoredSlots(setID)) do
-            if ignored and db.ride.slots[slot] ~= nil then return end
+            if ignored and db.ride.slots[slot] ~= nil
+                and (db.ride.at or KeyID(Worn(slot)) == db.ride.gear[slot]) then return end
         end
     end
     override = IsMounted()
-    db.ride, request = nil, nil
     specOwed, waiting = false, false
+    -- Riding gear that can still land has to come off again.
+    if db.ride and db.ride.at then RetryLater() else db.ride = nil end
 end
 
 local function OnMountChanged()
@@ -448,9 +450,7 @@ local function OnSetDeleted(setID)
         if db.sets[group] == setID then db.sets[group] = false end
     end
     if db.riding == setID then db.riding = false end
-    for _, ride in pairs({ db.ride, request and request.before, expired and expired.ride }) do
-        if ride.set == setID then ride.set = false end
-    end
+    if db.ride and db.ride.set == setID then db.ride.set = false end
     if request and request.set == setID then request = nil end
 end
 
